@@ -61,14 +61,57 @@ FIELD_NAMES = [
     "Daily_Caloric_Intake","Adherence_to_Diet_Plan"
 ]
 
+# ── dietary & allergy safety filtering ────────────────────
+ALLERGEN_KEYWORDS = {
+    "Dairy": ("cheese", "yogurt", "milk", "butter", "cream"),
+    "Eggs": ("omelette", "egg"),
+    "Fish": ("salmon", "tuna", "fish"),
+    "Gluten": ("oatmeal", "oats", "pita", "whole-grain", "bread", "pasta"),
+    "Peanuts": ("peanut",),
+    "Shellfish": ("shrimp", "prawn", "crab", "lobster", "shellfish"),
+    "Soy": ("soy", "tofu", "edamame"),
+    "Tree_Nuts": ("almond", "walnut", "cashew", "hazelnut", "pistachio", "pecan"),
+}
+
+RESTRICTION_KEYWORDS = {
+    "Vegetarian": ("chicken", "turkey", "beef", "lamb", "salmon", "tuna", "fish", "shrimp"),
+    "Vegan": ("chicken", "turkey", "beef", "lamb", "salmon", "tuna", "fish", "shrimp", "cheese", "yogurt", "milk", "butter", "omelette", "egg"),
+    "Gluten_Free": ALLERGEN_KEYWORDS["Gluten"],
+}
+
+
+def filter_safe_recipes(recipes: dict, dietary_restriction: str, allergies: list[str] | str) -> dict:
+    """Exclude meal suggestions that conflict with user allergies or dietary restrictions."""
+    if isinstance(allergies, str):
+        selected_allergies = [a.strip() for a in allergies.split(",") if a.strip() and a.strip() != "None"]
+    else:
+        selected_allergies = [a for a in (allergies or []) if a and a != "None"]
+
+    blocked = set()
+    for allergen in selected_allergies:
+        blocked.update(ALLERGEN_KEYWORDS.get(allergen, ()))
+    if dietary_restriction in RESTRICTION_KEYWORDS:
+        blocked.update(RESTRICTION_KEYWORDS[dietary_restriction])
+
+    safe = {}
+    for meal, desc in recipes.items():
+        low = desc.lower()
+        if any(kw in low for kw in blocked):
+            safe[meal] = "No safe preset recipe matched your restrictions/allergies — substitute with a compliant meal."
+        else:
+            safe[meal] = desc
+    return safe
+
+
 # ── predict (returns diet + nicely formatted recipes) ─────
 def predict(*vals):
     inp = dict(zip(FIELD_NAMES, vals))
+    selected_allergies = inp["Allergies"] if isinstance(inp["Allergies"], list) else []
     if isinstance(inp["Allergies"], list):
         inp["Allergies"] = ",".join(sorted(inp["Allergies"])) or "None"
 
     diet = class_map[model.predict(add_feats(pd.DataFrame([inp])))[0]]
-    r = RECIPES[diet]
+    r = filter_safe_recipes(RECIPES[diet], inp.get("Dietary_Restrictions", "None"), selected_allergies)
     recipe_md = (
         f"### Breakfast\n- {r['Breakfast']}\n\n"
         f"### Lunch\n- {r['Lunch']}\n\n"
